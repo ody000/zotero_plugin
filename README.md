@@ -17,7 +17,17 @@ A PDF is parsed into sections, paragraphs, and sentences which are ranked by sel
 | `server/scoring.py` | Ranks sentences by weighted rules (Scim's cue words plus our own). |
 | `docs/design-report.md` | Design decisions, data flow, and work plan. |
 
-Run: `cd plugin && npm start` (development), or install `plugin/.scaffold/build/paper-highlighter.xpi` in Zotero. The plugin starts the Python server itself (macOS/Linux; needs [uv](https://docs.astral.sh/uv/) on first run). While editing server code, start it by hand instead and the plugin reuses it: `cd server && uv run uvicorn app:app --port 8765 --reload`.
+## Installation
+
+Needs Zotero 8–11 (macOS/Linux), [Node.js](https://nodejs.org/) and [uv](https://docs.astral.sh/uv/).
+
+1. Clone the repo and build the plugin: `cd zotero_plugin/plugin && npm install && npm run build`.
+2. In Zotero: *Tools → Plugins* → gear icon → *Install Plugin From File…* → `plugin/.scaffold/build/paper-highlighter.xpi`. Restart Zotero; it starts the Python server itself.
+3. Right-click a paper with a PDF and choose **Highlight this paper**. (PDFs are also highlighted automatically when first opened; turn this off in *Settings → Paper Highlighter*.)
+
+Highlight density (share of sentences highlighted, 5–20%, default 15%) is set in *Zotero Settings → Paper Highlighter*; re-run *Highlight this paper* to apply a new value.
+
+Keep the repo folder in place: the plugin runs the server from `server/`.
 
 ## How sentences are chosen
 

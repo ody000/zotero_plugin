@@ -2,7 +2,7 @@
 
 Brown CSCI 1377 final project by Ziqi Shen and Jean Yoo. 
 
-A Zotero plugin that pre-highlights a paper's key sentences the first time its PDF is opened, colored by facet (Contribution / Method / Result), to support skimming and quick reading. The selection rules follow Scim (Fok et al., 2023).
+A Zotero plugin that pre-highlights a paper's key sentences the first time its PDF is opened, colored by facet (Contribution / Method / Result), to support skimming and quick reading. The selection rules primarily follow Scim (Fok et al., 2023), but with extra rules and weight adjustments specified later.
 
 A PDF is parsed into sections, paragraphs, and sentences which are ranked by selection rules. The top-ranked sentences are sent to the Zotero plugin, which draws highlights on the PDF and saves them as Zotero annotations.
 
@@ -32,6 +32,7 @@ Keep the repo folder in place: the plugin runs the server from `server/`.
 ## How sentences are chosen
 
 We propose a list of words or phrases that are commonly used in information-dense or important sentences in scientific papers, which we call cues (e.g. "we propose", "significant", "reduce", "demonstrate", etc.), following Edmundson (1969) and Teufel & Moens (2002). We also penalize certain cues that are non-indicative of important content, such as citation-heavy sentences that are often associated with background information. Sentences containing these cues are considered as scored candidates and the top 15% (adjustable) are highlighted, spread across sections and paragraphs. 
+
 We provide weights for each cue based on their effectiveness in identifying key sentences, learned from labelled examples as in Kupiec et al. (1995). The cues' weights are determined by analyzing their performance on a small dataset of our own creation: 81 arXiv papers from 21 fields, highlighted/labelled by LLM annotators. Using these weights to rank important sentences is better than Scim's original rules, evaluated via cross-validation on held-out papers (34.8% vs 28.6% precision at 15%, precision calculated by "True Positives / (True Positives + False Positives)").
 
 ## References

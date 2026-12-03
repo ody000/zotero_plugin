@@ -1,3 +1,4 @@
+import path from "node:path";
 import { defineConfig } from "zotero-plugin-scaffold";
 import pkg from "./package.json";
 
@@ -31,6 +32,8 @@ export default defineConfig({
         entryPoints: ["src/index.ts"],
         define: {
           __env__: `"${process.env.NODE_ENV}"`,
+          // npm scripts run in plugin/, so this is <repo>/server on whichever machine builds the plugin.
+          __defaultServerDir__: JSON.stringify(path.resolve(process.cwd(), "..", "server")),
         },
         bundle: true,
         target: "firefox115",

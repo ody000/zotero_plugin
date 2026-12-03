@@ -17,7 +17,7 @@ A PDF is parsed into sections, paragraphs, and sentences which are ranked by sel
 | `server/scoring.py` | Ranks sentences with Scim's rules, plus a lower tier of extra rules. |
 | `docs/design-report.md` | Design decisions, data flow, and work plan. |
 
-Run: `cd server && uv run uvicorn app:app --port 8765 --reload`, then `cd plugin && npm start`.
+Run: `cd plugin && npm start` (development), or install `plugin/.scaffold/build/paper-highlighter.xpi` in Zotero. The plugin starts the Python server itself (macOS/Linux; needs [uv](https://docs.astral.sh/uv/) on first run). While editing server code, start it by hand instead and the plugin reuses it: `cd server && uv run uvicorn app:app --port 8765 --reload`.
 
 ## Reference
 

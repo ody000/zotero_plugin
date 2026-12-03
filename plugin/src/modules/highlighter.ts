@@ -8,7 +8,8 @@
  *   2. Adds two right-click items to the item list:
  *        "Highlight this paper"   — re-run; replaces the old auto-highlights
  *        "Remove auto-highlights" — delete them (Zotero only, no server needed)
- *   3. Checks the server's /health on startup and shows a notice if it's not running.
+ *   3. On startup makes sure the Python server is running, starting it itself if needed
+ *      (see server.ts), and stops it again when Zotero quits.
  *
  * Wiring into the plugin template (src/hooks.ts), four calls:
  *   import * as Highlighter from "./modules/highlighter";
@@ -18,14 +19,18 @@
  *   onMainWindowUnload(win):Highlighter.onMainWindowUnload(win);
  *   onShutdown():           Highlighter.shutdown();
  *
- * Settings (add to addon/prefs.js; the template adds the prefix itself):
- *   pref("density", 10);                          // percent of body sentences, 5–20
+ * Settings (addon/prefs.js; the template adds the prefix itself):
+ *   pref("density", 15);                          // percent of body sentences, 5–20
  *   pref("autoRun", true);
  *   pref("serverUrl", "http://127.0.0.1:8765");
+ *   pref("autoStartServer", true);
+ *   pref("serverDir", "");                        // "" = the server/ folder this plugin was built next to
  *
- * The JSON shapes below are the contract with server/app.py (see docs/api-contract.md).
+ * The JSON shapes below are the contract with server/app.py (its Pydantic models); keep both in sync.
  * Zotero objects are typed loosely (`any`) on purpose: this file is glue code.
  */
+
+import { ensureServer, stopServer } from "./server";
 
 // ---------------------------------------------------------------- contract
 
@@ -35,6 +40,8 @@ export interface HighlightRequest {
   pdf_path: string;
   density: number; // fraction, 0.05–0.20
   force: boolean; // true = ignore the server cache
+  title: string; // from Zotero's metadata, for the title-overlap rule ("" = server uses the PDF's)
+  abstract: string; // from Zotero's metadata, for the abstract-overlap rule ("" = rule off)
 }
 
 export interface Highlight {
@@ -52,7 +59,7 @@ export interface HighlightResponse {
   highlights: Highlight[];
   scorer: string;
   cached: boolean;
-  stats: { n_sentences: number; n_selected: number; ms: number };
+  stats: { n_sentences: number; n_candidates: number; n_selected: number; ms: number };
 }
 
 // ---------------------------------------------------------------- settings
@@ -75,12 +82,14 @@ const DEFAULTS = {
   density: 15,
   autoRun: true,
   serverUrl: "http://127.0.0.1:8765",
+  autoStartServer: true,
+  serverDir: "",
 };
 
-const HIGHLIGHT_TIMEOUT_MS = 120_000; // LLM calls can take a while
-const HEALTH_TIMEOUT_MS = 3_000;
+const HIGHLIGHT_TIMEOUT_MS = 120_000; // a long paper parses in ~5 s; generous for slow machines
 const BACKEND_DOWN =
-  "Backend not running. In server/, run: uv run uvicorn app:app --port 8765";
+  "Backend not running. Turn on “Start the server automatically” in Settings → Paper Highlighter, " +
+  "or in server/ run: uv run uvicorn app:app --port 8765";
 
 const MENU_IDS = {
   separator: "paper-highlighter-separator",
@@ -115,12 +124,14 @@ export function startup(options: { pluginID: string; prefsPrefix: string }): voi
   pluginID = options.pluginID;
   prefsPrefix = options.prefsPrefix;
   Z().Reader.registerEventListener("renderToolbar", onReaderToolbar, pluginID);
-  void checkHealth();
+  // Start the backend now, so the first PDF doesn't wait for it.
+  requireBackend().catch((error) => notify("Paper highlighter", describeError(error), 10_000));
 }
 
 export function shutdown(): void {
   Z().Reader.unregisterEventListener("renderToolbar", onReaderToolbar);
   for (const win of Z().getMainWindows()) onMainWindowUnload(win);
+  stopServer();
 }
 
 export function onMainWindowLoad(win: any): void {
@@ -201,6 +212,7 @@ async function runHighlight(attachment: any, force: boolean): Promise<void> {
   const progress = notify("Highlighting…", paperTitle(attachment), 0);
 
   try {
+    await requireBackend(); // waits if the server is still starting
     const pdfPath: string | false = await attachment.getFilePathAsync();
     if (!pdfPath) throw new Error("The PDF file isn't on this computer.");
 
@@ -208,6 +220,9 @@ async function runHighlight(attachment: any, force: boolean): Promise<void> {
       pdf_path: pdfPath,
       density: densityFraction(),
       force,
+      // The parent item's title; an attachment's own title is usually just "Full Text PDF".
+      title: String(attachment.parentItem?.getField?.("title") ?? ""),
+      abstract: String(attachment.parentItem?.getField?.("abstractNote") ?? ""),
     });
 
     // Only clear the old set once the new one has arrived, so a failure loses nothing.
@@ -244,16 +259,15 @@ async function requestHighlights(body: HighlightRequest): Promise<HighlightRespo
   return response;
 }
 
-async function checkHealth(): Promise<void> {
-  try {
-    const xhr = await Z().HTTP.request("GET", `${serverUrl()}/health`, {
-      responseType: "json",
-      timeout: HEALTH_TIMEOUT_MS,
-    });
-    Z().debug(`[paper-highlighter] backend OK: ${JSON.stringify(xhr.response)}`);
-  } catch {
-    notify("Paper highlighter", BACKEND_DOWN, 8000);
-  }
+// Resolves once the backend answers, starting it if allowed; throws a readable reason otherwise.
+async function requireBackend(): Promise<void> {
+  const ready = await ensureServer({
+    url: serverUrl(),
+    autoStart: Boolean(getPref("autoStartServer")),
+    serverDir: String(getPref("serverDir")),
+    onStarting: (message) => notify("Paper highlighter", message),
+  });
+  if (!ready) throw new Error(BACKEND_DOWN);
 }
 
 function describeError(error: any): string {

@@ -1,30 +1,48 @@
-"""Sentence scorers behind one function: TextRank placeholder/baseline and the Claude call + prompt (glossary function later).
+"""Ranks sentences by importance with local rules (no model, no external API).
 
-Implemented so far: a ranking of every sentence, in two tiers.
-  1. Scim's rules, ported from the released Scim code (github.com/rayfok/scim,
-     model/sse_skimming/__main__.py, Apache-2.0): only sentences where the authors speak
-     ("we", "this paper") score; cue words and the section add points. Typical scores 0.8-5.
-  2. Extra rules for the other sentences (not Scim): reported findings in results-like sections,
-     and topic sentences (first in a paragraph). Capped at 0.75, so they always rank below a
-     sentence Scim itself would highlight, and only fill the budget once Scim's picks run out.
-The MiniLM bonus Scim adds on top is left out for now (marked in _score).
+Each rule that fires on a sentence adds its weight; sentences with a positive total are ranked.
+  - Cue words and the "we" gate come from Scim's released code (github.com/rayfok/scim,
+    model/sse_skimming, Apache-2.0).
+  - Gap/contrast cues (Teufel & Moens 2002; Swales 1990), reported findings, a citation penalty,
+    title overlap (Edmundson 1969) and abstract overlap (Collins, Augenstein & Riedel 2017) are ours.
+  - WEIGHTS were measured, not hand-set: ln(lift) of each rule on 81 arXiv papers from 21 fields
+    (21,812 sentences labelled important/not by LLM annotators, 15-20% per paper), shrunk toward 0
+    for rare rules. Held-out tests (leave-one-field-out) beat Scim's flat +1/+2 points.
+The facet (color) still follows Scim's label priority; see _facet().
 """
 
 from __future__ import annotations
 
 import re
 import sys
-from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Iterable
 
 if TYPE_CHECKING:  # type hints only: pipeline.py will import this module, so no runtime import back
     from pipeline import Sentence
 
-SCIM_THRESHOLD = 0.8  # Scim's own cut-off; kept for reference, since we rank everything and take the top share
-_FINDING_POINTS = 0.5  # tier 2: a reported finding (statistics or result wording) without "we"
-_TOPIC_POINTS = 0.25  # tier 2: first sentence of a paragraph (Edmundson's location heuristic)
-_PARAGRAPH_DISCOUNT = 0.1  # -0.1 for each earlier author-voice sentence in the same paragraph
+# Learned weight of each rule (experiments/pooled_cv.py; ln of shrunk lift over the 16.7% base rate).
+WEIGHTS = {
+    "novelty cue": 1.13,  # Scim cues: count only in the authors' voice ("we", "this paper")
+    "objective cue": 1.10,
+    "contribution cue": 1.06,
+    "result cue": 0.85,
+    "contrast cue": 0.94,  # ours: argumentative-zoning cues, outside Methods
+    "gap cue": 0.52,
+    "abstract overlap": 0.78,  # ours: >= 50% of the sentence's content words appear in the abstract
+    "title overlap": 0.77,  # ours: >= 30% of the title's content words appear in the sentence
+    "reported finding": 0.72,  # ours: statistics or result wording without "we", in a results-type section
+    "author voice": 0.45,  # Scim's gate, now just one more signal
+    "in introduction": 0.26,  # Scim gave +2 here; measured, being in the introduction barely matters
+    "in results section": 0.21,
+    "citation-heavy": -0.69,  # ours: mostly describes other people's work
+}
+# Dropped after measurement: Scim's paragraph discount (pipeline.select() spreads picks instead),
+# a stigma-phrase penalty (weight ~0) and a paragraph-first "topic sentence" bonus (below base rate).
+
+_MIN_TITLE_SHARE = 0.3  # title overlap counts only from this share up (one shared word is noise)
+_MIN_ABSTRACT_SHARE = 0.5  # about the top 15% of sentences on a test paper; below that it's shared jargon
+_MIN_CONTENT_WORDS = 6  # abstract overlap needs this many content words (short run-in headings score high by luck)
 _MIN_WORDS, _MAX_WORDS = 5, 80  # Scim skips sentences outside this length (run-in headings, run-ons)
 
 # Sections where objective / novelty cues count (substring match, see _in_section).
@@ -53,6 +71,39 @@ _METHOD_SECTIONS = ("method", "approach", "setup")
 
 # Reported statistics: "p < 0.05", "43 ± 5%", "r = 0.8", "12.5%".
 _STATISTICS_RE = re.compile(r"\bp\s*[<=>≤]\s*0?\.\d|±|\d\s*%|\b[rR]2?\s*=\s*-?0?\.\d")
+
+# A. Argumentative-zoning cues (not Scim). Gap = Swales' "indicating a gap" move; contrast =
+# Teufel & Moens' CONTRAST zone. Both mark why the paper exists, so they map to Contribution.
+_GAP_RE = re.compile(
+    r"\b(?:remains? (?:unclear|unknown|elusive|controversial|an open question)"
+    r"|(?:is|are) (?:still |largely |poorly |not well |not )?(?:unclear|unknown|understood|unexplored|lacking)"
+    r"|little is known|few (?:studies|works)|no (?:prior|previous|existing) (?:work|study|studies|method)"
+    r"|(?:has|have) (?:not yet|yet to|not) been|it is not known|open (?:question|problem)|lack of)\b"
+)
+_CONTRAST_RE = re.compile(
+    r"\b(?:in contrast(?: to)?|unlike (?:previous|prior|existing|earlier|most|other)|contrary to"
+    r"|as opposed to|(?:differs?|different) from (?:previous|prior|existing|earlier))\b"
+)
+
+# Citations: "(Smith et al., 2005; Lee, 2010)", "Smith et al. (2005)", "[3, 7-9]".
+_CITATION_RE = re.compile(r"\([^()]*\b(?:19|20)\d{2}[a-z]?\b[^()]*\)|\[\s*\d+(?:\s*[,\u2013-]\s*\d+)*\s*\]")
+_YEAR_RE = re.compile(r"\b(?:19|20)\d{2}[a-z]?\b")
+
+# Stop words ignored by the title and abstract overlap rules: NLTK's classic English list
+# (179 words, derived from the Snowball stemmer project; BSD-licensed), copied verbatim. Entries
+# with apostrophes never match (_content_words keeps letters, digits and hyphens) but are kept as-is.
+_FUNCTION_WORDS = frozenset("""
+    i me my myself we our ours ourselves you you're you've you'll you'd your yours yourself yourselves
+    he him his himself she she's her hers herself it it's its itself they them their theirs themselves
+    what which who whom this that that'll these those am is are was were be been being have has had
+    having do does did doing a an the and but if or because as until while of at by for with about
+    against between into through during before after above below to from up down in out on off over
+    under again further then once here there when where why how all any both each few more most other
+    some such no nor not only own same so than too very s t can will just don don't should should've
+    now d ll m o re ve y ain aren aren't couldn couldn't didn didn't doesn doesn't hadn hadn't hasn
+    hasn't haven haven't isn isn't ma mightn mightn't mustn mustn't needn needn't shan shan't shouldn
+    shouldn't wasn wasn't weren weren't won won't wouldn wouldn't
+""".split())
 
 _NO_INFLECTION = {"new", "novel", "first", "sota", "state-of-the-art"}  # "news" must not match "new"
 _IRREGULAR = {"find": ("found",), "show": ("shown",)}
@@ -90,26 +141,34 @@ _RESULT_RE = _matcher(_RESULT)
 class Selection:
     sentence_id: int
     facet: str  # contribution | method | result; drives the highlight color
-    label: str  # Scim's finer facet: objective | novelty | method | result
+    label: str  # finer facet: objective | novelty | method | result (Scim) or gap | contrast | topic (ours)
     score: float
-    why: str  # rules that fired, e.g. "author voice + result cue + introduction"; goes in the annotation comment
+    why: str  # rules that fired, e.g. "author voice + result cue + in introduction"; goes in the annotation comment
 
 
-def score_sentences(sentences: Iterable[Sentence]) -> list[Selection]:
-    """Rank every sentence that any rule fires on (score > 0), best first.
+@dataclass
+class _References:
+    title: set[str]  # content words of the paper's title
+    abstract: set[str]  # content words of the paper's abstract
 
-    Sentences must be in reading order (the paragraph discount and topic-sentence rule look
-    at earlier sentences). pipeline.select() then takes the top share of this ranking.
+
+def score_sentences(sentences: Iterable[Sentence], title: str = "", abstract: str = "") -> list[Selection]:
+    """Rank every sentence whose rules add up to a positive score, best first.
+
+    `title` and `abstract` (from Zotero's metadata) feed the overlap rules; "" switches a rule off.
+    pipeline.select() then takes the top density share of this ranking.
     """
-    seen_in_paragraph: dict[int, int] = defaultdict(int)
-    previous_paragraph = None
+    refs = _References(_content_words(title), _content_words(abstract))
     ranked = []
     for s in sentences:
-        is_topic = s.paragraph_id != previous_paragraph
-        previous_paragraph = s.paragraph_id
-        sel = _score(s, seen_in_paragraph) or _score_tier2(s, is_topic)
-        if sel and sel.score > 0:
-            ranked.append(sel)
+        text = s.text.lower()
+        if not _usable(s, text):
+            continue
+        fired = _rules(s, text, refs)
+        score = sum(WEIGHTS[r] for r in fired)
+        if score > 0:
+            label, facet = _facet(s, text, fired)
+            ranked.append(Selection(s.id, facet, label, round(score, 3), " + ".join(fired)))
     return sorted(ranked, key=lambda sel: (-sel.score, sel.sentence_id))
 
 
@@ -119,67 +178,96 @@ def _usable(sentence: Sentence, text: str) -> bool:
             and "github.com" not in text and not _in_section(sentence, ("acknowledg",)))
 
 
-def _score(sentence: Sentence, seen_in_paragraph: dict[int, int]) -> Selection | None:
-    """Tier 1: Scim's rules. None if the sentence isn't eligible for them."""
-    text = sentence.text.lower()
-    if not _usable(sentence, text):
-        return None
-    # The gate: without the authors' own voice, Scim never highlights a sentence.
-    if not _AUTHOR_RE.search(text):
-        return None
-
-    score = 1.0 - _PARAGRAPH_DISCOUNT * seen_in_paragraph[sentence.paragraph_id]
-    seen_in_paragraph[sentence.paragraph_id] += 1
-    labels: list[str] = []
-    why = ["author voice"]
-
-    # Each cue adds a point. The FIRST label added becomes the facet, so this order is Scim's priority.
+def _rules(sentence: Sentence, text: str, refs: _References) -> list[str]:
+    """Names of the WEIGHTS rules that fire on this sentence."""
+    author = bool(_AUTHOR_RE.search(text))
     front = _in_section(sentence, _FRONT_SECTIONS)
-    if front and _OBJECTIVE_RE.search(text):
-        labels.append("objective")
-        why.append("objective cue")
-    if _in_section(sentence, ("abstract", "introduction", "conclusion")) and _CONTRIBUTION_RE.search(text):
-        labels.append("novelty")
-        why.append("contribution cue")
-    result_cue = bool(_RESULT_RE.search(text))
-    if (result_cue or _in_section(sentence, ("result",))) and not _in_section(sentence, ("method", "approach", "setup")):
-        labels.append("result")
-        why.append("result cue" if result_cue else "results section")
-    if front and _NOVELTY_RE.search(text):
-        labels.append("novelty")
-        why.append("novelty cue")
-    score += len(labels)
-
-    if _in_section(sentence, ("abstract", "introduction")):
-        score += 2
-        why.append("abstract/introduction")
-
-    # (Scim adds up to +0.1 x MiniLM probability here when the model agrees with labels[0]; added later.)
-
-    label = labels[0] if labels else "method"  # author voice but no cue: Scim calls it a method sentence
-    facet = "contribution" if label in ("objective", "novelty") else label
-    return Selection(sentence.id, facet, label, round(score, 3), " + ".join(why))
-
-
-def _score_tier2(sentence: Sentence, is_topic: bool) -> Selection | None:
-    """Tier 2 (not Scim): sentences without "we" that still carry a finding or open a paragraph."""
-    text = sentence.text.lower()
-    if not _usable(sentence, text):
-        return None
-    in_results = _in_section(sentence, _RESULT_SECTIONS)
     in_methods = _in_section(sentence, _METHOD_SECTIONS)
-    score, why = 0.0, []
-    if in_results and (_STATISTICS_RE.search(text) or _RESULT_RE.search(text)):
-        score += _FINDING_POINTS
-        why.append("reported finding")
-    # Topic sentences only in the body: in the introduction they are mostly background.
-    if is_topic and (in_results or in_methods):
-        score += _TOPIC_POINTS
-        why.append("topic sentence")
-    if not why:
+    words = _content_words(text)
+    zone = _zone(sentence, text)
+    checks = {
+        "author voice": author,
+        # Scim's cues count only in the authors' voice, and objective/novelty only in front sections.
+        "objective cue": author and front and bool(_OBJECTIVE_RE.search(text)),
+        "contribution cue": author and _in_section(sentence, ("abstract", "introduction", "conclusion"))
+                            and bool(_CONTRIBUTION_RE.search(text)),
+        "result cue": author and not in_methods and bool(_RESULT_RE.search(text)),
+        "novelty cue": author and front and bool(_NOVELTY_RE.search(text)),
+        "in introduction": _in_section(sentence, ("abstract", "introduction")),
+        "in results section": _in_section(sentence, ("result",)),
+        "gap cue": zone == "gap",
+        "contrast cue": zone == "contrast",
+        "reported finding": not author and _in_section(sentence, _RESULT_SECTIONS)
+                            and bool(_STATISTICS_RE.search(text) or _RESULT_RE.search(text)),
+        "title overlap": _title_share(words, refs.title) >= _MIN_TITLE_SHARE,
+        "abstract overlap": bool(refs.abstract) and len(words) >= _MIN_CONTENT_WORDS
+                            and len(words & refs.abstract) / len(words) >= _MIN_ABSTRACT_SHARE,
+        "citation-heavy": _citation_heavy(text),
+    }
+    return [name for name, hit in checks.items() if hit]
+
+
+def _facet(sentence: Sentence, text: str, fired: list[str]) -> tuple[str, str]:
+    """(label, facet) for the highlight color. Authors' voice: Scim's label priority, then ours."""
+    if "author voice" in fired:
+        for rule, label in (("objective cue", "objective"), ("contribution cue", "novelty"),
+                            ("result cue", "result"), ("novelty cue", "novelty"),
+                            ("gap cue", "gap"), ("contrast cue", "contrast")):
+            if rule in fired:
+                break
+        else:
+            # Scim also calls a "we" sentence in a results section a result; otherwise a method sentence.
+            label = "result" if "in results section" in fired and not _in_section(sentence, _METHOD_SECTIONS) else "method"
+    elif "gap cue" in fired or "contrast cue" in fired:
+        label = "gap" if "gap cue" in fired else "contrast"
+    elif _in_section(sentence, _RESULT_SECTIONS):
+        label = "result"
+    elif _in_section(sentence, _METHOD_SECTIONS):
+        label = "method"
+    else:  # introduction / other front matter: a sentence about the paper's topic
+        label = "topic"
+    facet = label if label in ("method", "result") else "contribution"
+    return label, facet
+
+
+def _zone(sentence: Sentence, text: str) -> str | None:
+    """'gap' or 'contrast' if the sentence states one (outside Methods, where these cues mean something else)."""
+    if _in_section(sentence, _METHOD_SECTIONS):
         return None
-    label = "method" if in_methods and not in_results else "result"
-    return Selection(sentence.id, label, label, score, " + ".join(why))
+    if _GAP_RE.search(text):
+        return "gap"
+    if _CONTRAST_RE.search(text):
+        return "contrast"
+    return None
+
+
+def _citation_heavy(text: str) -> bool:
+    groups = _CITATION_RE.findall(text)
+    n_citations = sum(max(1, len(_YEAR_RE.findall(g))) for g in groups)
+    cited_chars = sum(len(g) for g in groups)
+    # Three citations, or two that fill a third of the sentence; one citation in a short sentence is fine.
+    return n_citations >= 3 or (n_citations >= 2 and cited_chars >= 0.3 * len(text))
+
+
+def _content_words(text: str) -> set[str]:
+    # Lowercase words minus function words, with a crude plural strip ("movements" ~ "movement").
+    words = set()
+    for w in re.findall(r"[a-z][a-z0-9-]+", text.lower()):
+        if w in _FUNCTION_WORDS or len(w) < 3:
+            continue
+        if w.endswith("ies") and len(w) > 4:
+            w = w[:-3] + "y"
+        elif w.endswith("s") and not w.endswith("ss") and len(w) > 3:
+            w = w[:-1]
+        words.add(w)
+    return words
+
+
+def _title_share(words: set[str], title_words: set[str]) -> float:
+    """Share of the title's content words that appear in the sentence's words (0 if no title)."""
+    if not title_words:
+        return 0.0
+    return len(title_words & words) / len(title_words)
 
 
 def _in_section(sentence: Sentence, names: Iterable[str]) -> bool:
@@ -189,13 +277,14 @@ def _in_section(sentence: Sentence, names: Iterable[str]) -> bool:
 
 
 if __name__ == "__main__":
-    # Quick look: python scoring.py paper.pdf  ->  ranked sentences, best first
+    # Quick look: python scoring.py paper.pdf ["Paper title"]  ->  ranked sentences, best first
     from pdf_parsing.pdf import extract_structured
     from pipeline import split_sentences
 
-    sentences = split_sentences(extract_structured(sys.argv[1]))
+    doc = extract_structured(sys.argv[1])
+    sentences = split_sentences(doc)
     by_id = {s.id: s for s in sentences}
-    selections = score_sentences(sentences)
+    selections = score_sentences(sentences, title=" ".join(sys.argv[2:]) or doc.get("title") or "")
     print(f"{len(selections)} of {len(sentences)} sentences ranked")
     for sel in selections:
         s = by_id[sel.sentence_id]

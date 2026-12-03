@@ -10,6 +10,8 @@ declare namespace _ZoteroTypes {
       "density": number;
       "autoRun": boolean;
       "serverUrl": string;
+      "autoStartServer": boolean;
+      "serverDir": string;
     };
   }
 }

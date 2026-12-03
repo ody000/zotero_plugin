@@ -47,7 +47,7 @@
 
   <rect x="50" y="330" width="340" height="56" class="ext"/>
   <text x="66" y="353" class="d">on startup: GET /health</text>
-  <text x="80" y="373" class="d">← { status: "ok", scorer: "llm" }</text>
+  <text x="80" y="373" class="d">← { status: "ok", scorer: "scim-rules" }</text>
 
   <rect x="50" y="410" width="340" height="96" class="ext"/>
   <text x="66" y="432" class="n" font-weight="700">Menus (no new data formats)</text>
@@ -57,7 +57,7 @@
 
   <text x="55" y="700" class="d">HighlightResponse (JSON)</text>
   <text x="55" y="719" class="d">{ highlights: [Highlight, …],</text>
-  <text x="69" y="737" class="d">scorer: "stub" | "textrank" | "llm",</text>
+  <text x="69" y="737" class="d">scorer: "scim-rules",</text>
   <text x="69" y="755" class="d">cached: bool,</text>
   <text x="69" y="773" class="d">stats: { n_sentences, n_selected, ms } }</text>
 
@@ -137,8 +137,8 @@
 
   <text x="845" y="752" class="d">chosen: [Selection]  (subset)</text>
   <text x="845" y="770" class="d">≤ density × #body sentences in total,</text>
-  <text x="845" y="788" class="d">≤ 1.2 / #sections per top-level section,</text>
-  <text x="845" y="806" class="d">abstract skipped, no backfill</text>
+  <text x="845" y="788" class="d">≤ 1.2 × density × section size per section,</text>
+  <text x="845" y="806" class="d">−1.0 per earlier pick in the same paragraph</text>
 
   <text x="845" y="925" class="d">[Highlight] = { sentence_id, page_index,</text>
   <text x="859" y="943" class="d">rects: [[x1,y1,x2,y2]]  PDF pts, bottom-left,</text>
@@ -155,25 +155,13 @@
   <text x="845" y="110" class="d">key = sha256(pdf) + density + scorer</text>
   <text x="845" y="157" class="d">hit → stored HighlightResponse</text>
 
-  <!-- Claude API -->
+  <!-- Scoring rules (local) -->
   <rect x="1250" y="455" width="210" height="96" class="ext"/>
-  <text x="1266" y="481" class="t" fill="#444">Claude API</text>
-  <text x="1266" y="501" class="n">Haiku 5.5 (Sonnet 5.5 switch)</text>
-  <text x="1266" y="521" class="n">or local: TextRank / stub</text>
-  <text x="1266" y="541" class="n">(no API needed)</text>
-  <path d="M812,478 L1248,478" class="ag"/>
-  <path d="M1248,505 L812,505" class="ag"/>
-  <text x="845" y="470" class="d">prompt: "[S] ## Methods / [17] We…"</text>
-  <text x="845" y="522" class="d">JSON {selections: [{id, facet, label, why}]}</text>
-
-  <!-- debug.py -->
-  <rect x="1250" y="640" width="210" height="112" class="box"/>
-  <text x="1266" y="666" class="t">Dev tools</text>
-  <text x="1266" y="687" class="f">debug.py</text>
-  <text x="1266" y="707" class="n">calls pipeline.run() directly</text>
-  <text x="1266" y="725" class="n">→ papers/out/*.highlighted.pdf</text>
-  <text x="1266" y="743" class="n">→ compare.csv (TextRank vs LLM)</text>
-  <path d="M1248,690 L830,690" class="ag"/>
+  <text x="1266" y="481" class="t" fill="#444">Ranking rules</text>
+  <text x="1266" y="501" class="n">tier 1: Scim's rules (needs "we")</text>
+  <text x="1266" y="521" class="n">tier 2: findings, topic sentences</text>
+  <text x="1266" y="541" class="n">all local, no external API</text>
+  <path d="M1248,490 L812,490" class="ag"/>
 
   <!-- test_core.py -->
   <rect x="1250" y="1000" width="210" height="70" class="box"/>

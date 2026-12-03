@@ -24,7 +24,7 @@ REQUEST_LOG = CACHE_DIR / "requests.jsonl"
 
 
 # -------------------- The JSON contract
-# Keep in sync with plugin/src/modules/highlighter.ts and docs/api-contract.md.
+# Keep in sync with the types in plugin/src/modules/highlighter.ts.
 
 Facet = Literal["contribution", "method", "result"]
 
@@ -33,6 +33,8 @@ class HighlightRequest(BaseModel):
     pdf_path: str
     density: float = Field(0.15, ge=0.05, le=0.20)  # fraction of body sentences
     force: bool = False  # True = ignore the cache
+    title: str = ""  # paper title from Zotero's metadata, for the title-overlap rule
+    abstract: str = ""  # abstract from Zotero's metadata, for the abstract-overlap rule
 
 
 class Highlight(BaseModel):
@@ -79,7 +81,7 @@ def highlight(request: HighlightRequest) -> HighlightResponse:
 
     store_request(request, pdf)
     try:
-        result = run(str(pdf), request.density)
+        result = run(str(pdf), request.density, request.title, request.abstract)
     except ValueError as error:  # pdf.py's "encrypted" / "too many pages" / "no text extracted"
         raise HTTPException(status_code=422, detail=str(error)) from error
 

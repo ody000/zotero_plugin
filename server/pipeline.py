@@ -49,10 +49,15 @@ class Sentence:
     words: list[dict] = field(default_factory=list)
 
 
-def run(pdf_path: str, density: float) -> dict:
-    """Highlights for one PDF: {"highlights": [Highlight dicts, see app.py], "stats": {...}}."""
-    sentences = split_sentences(extract_structured(pdf_path))
-    ranked = score_sentences(sentences)
+def run(pdf_path: str, density: float, title: str = "", abstract: str = "") -> dict:
+    """Highlights for one PDF: {"highlights": [Highlight dicts, see app.py], "stats": {...}}.
+
+    `title` and `abstract` come from Zotero's metadata. An empty title falls back to the one pdf.py
+    finds (less reliable); an empty abstract switches the abstract-overlap rule off.
+    """
+    doc = extract_structured(pdf_path)
+    sentences = split_sentences(doc)
+    ranked = score_sentences(sentences, title=title or doc.get("title") or "", abstract=abstract)
     chosen = select(ranked, sentences, density)
     with pymupdf.open(pdf_path) as doc:
         highlights = _highlights(chosen, sentences, doc)

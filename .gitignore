@@ -12,3 +12,5 @@ plugin/build/
 papers/**/*.pdf
 papers/out/
 .DS_Store
+# cue-weight experiment: papers, exported sentences, agent labels, analysis (local only)
+experiments/

@@ -4,8 +4,11 @@
 // @ts-nocheck
 export type FluentMessageId =
   | 'pref-autorun'
+  | 'pref-autostart'
   | 'pref-density'
   | 'pref-help'
+  | 'pref-server-dir'
+  | 'pref-server-dir-input'
   | 'pref-server-help'
   | 'pref-server-url'
   | 'pref-title'

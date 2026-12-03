@@ -32,7 +32,7 @@ save each as a Zotero highlight annotation (color = facet, comment = facet · ru
 | `server/app.py` | 106 | FastAPI: `GET /health`, `POST /highlight`; JSON contract (Pydantic) |
 | `server/pdf_parsing/pdf.py` (Jean) | 520 | Reading order, header/footer/caption/equation removal, sections, paragraphs; Markdown or `--json` with word boxes |
 | `server/pipeline.py` | 203 | Sentence split + word mapping, `select()`, rectangles and sort index |
-| `server/scoring.py` | 291 | Rule detectors + learned weights |
+| `server/scoring.py` | 355 | Rule detectors + learned weights |
 
 The JSON contract is defined twice — Pydantic models in `app.py`, TypeScript types in `highlighter.ts` — and must stay in sync. Coordinates are PyMuPDF (top-left origin) inside the server and PDF points (bottom-left) in the response; `page.transformation_matrix` handles crop boxes. A sentence crossing a page break becomes two highlights. The server never sends colors; the plugin maps facet → Zotero palette color.
 
@@ -44,7 +44,7 @@ The JSON contract is defined twice — Pydantic models in `app.py`, TypeScript t
 | **Surprisal dropped** | Surprising ≠ important: it rewards equations, citations and extraction noise. |
 | **PyMuPDF, not MMDA/GROBID** | MMDA's tokens are just words with boxes; its layout models pin torch 1.9 (no Python 3.12). Jean's heuristics replace them. |
 | **3 colors, 4+ labels** | Objective and Novelty merged into Contribution; the finer label goes in the annotation comment. |
-| **Rank everything, take the top density share** | Density re-slices one ranking. Spread: a section holds ≤ 1.2 × density × its sentence count; each earlier pick in a paragraph costs a candidate 1.0 (Scim §5.3). Abstract never highlighted. |
+| **Rank everything, take the top density share** | Density re-slices one ranking. Spread: a section holds ≤ 1.2 × density × its sentence count; each earlier pick in a paragraph costs a candidate 1.0 (0.5 in results-type sections, which often hold several findings; Scim §5.3). Abstract never highlighted. |
 | **Plugin starts the server** | No terminal in daily use. Reuses a server already answering `/health` (e.g. one started by hand with `--reload`); otherwise runs `server/.venv/bin/python -m uvicorn app:app`, creating `.venv` with `uv sync` on first run; stops it on quit. |
 | **Title and abstract come from Zotero's metadata** | `pdf.py`'s title is unreliable and it drops the abstract; Zotero already stores both. |
 | **Intel-Mac pins** | PyMuPDF < 2 (2.x needs `onnxruntime`, no Intel-Mac wheels); no torch (stops at 2.2.2). |
@@ -55,20 +55,30 @@ Each rule that fires adds its weight; sentences with a positive total are ranked
 
 | Rule | Weight | Source |
 |---|---|---|
+| Summary phrase ("in summary", "overall", "taken together"; "here we" in the introduction) | +1.32 | ours |
+| First paragraph of Discussion / Conclusion | +1.15 | Teufel & Moens 2002 |
 | Novelty cue ("propose", "novel", "first", … in the authors' voice, front sections) | +1.13 | Scim |
 | Objective cue ("aim", "goal", …) | +1.10 | Scim |
-| Contribution cue ("contribution", "contribute") | +1.06 | Scim |
-| Contrast cue ("in contrast to", "unlike previous") | +0.94 | Teufel & Moens 2002 |
-| Result cue ("show", "find", "outperform", … in the authors' voice, outside Methods) | +0.85 | Scim |
-| Abstract overlap (≥ 50% of the sentence's content words in the abstract) | +0.78 | Collins et al. 2017 |
-| Title overlap (≥ 30% of the title's content words) | +0.77 | Edmundson 1969 |
+| Contribution cue ("contribution", "contribute") | +1.04 | Scim |
+| Reporting words in results-type sections ("higher", "lower", "significantly", "correlated", ±, p <) | +0.95 | Brett 1994; Kanoksilapatham 2005 |
+| Contrast cue ("in contrast to", "unlike previous") | +0.93 | Teufel & Moens 2002 |
+| Result cue ("show", "find", "outperform", … in the authors' voice, outside Methods) | +0.86 | Scim |
+| Abstract overlap (≥ 50% of the sentence's content words in the abstract) | +0.79 | Collins et al. 2017 |
+| Title overlap (≥ 30% of the title's content words) | +0.78 | Edmundson 1969 |
+| Commenting in results-type sections ("suggests", "indicates", "consistent with") | +0.78 | Williams 1999 |
+| Limitation ("limitation", "future work", "caveat") | +0.82 | ours |
+| Last paragraph of the introduction | +0.80 | Swales 1990 |
+| Key terms (≥ 3 of the paper's 10 most frequent content words) | +0.68 | Luhn 1958 |
 | Reported finding (statistics / result words without "we", results-type sections) | +0.72 | ours |
 | Gap cue ("remains unclear", "little is known") | +0.52 | Swales 1990 |
-| Author voice ("we", "our", "this paper") | +0.45 | Scim |
-| In introduction / in results section | +0.26 / +0.21 | Scim (Scim gave +2 for the introduction) |
-| Citation-heavy (≥ 3 citations, or 2 filling ≥ 30%) | −0.69 | ours |
+| Author voice ("we", "our", "this paper") | +0.48 | Scim |
+| In introduction / in results section | +0.33 / +0.31 | Scim (Scim gave +2 for the introduction) |
+| Citation-heavy (≥ 3 citations, or 2 filling ≥ 30%) | −0.70 | ours |
+| In Related Work / Background | −0.76 | ours |
 
-Facet follows Scim's label priority (objective → contribution → result → novelty), then gap/contrast; otherwise by section. Cue words are matched as regex word families (no tokenizer); overlap rules ignore NLTK's 179 English stop words. Dropped after measurement: Scim's paragraph discount, a stigma-phrase penalty (weight ≈ 0) and a topic-sentence bonus (below base rate).
+Facet follows Scim's label priority (objective → contribution → result → novelty), then gap/contrast; otherwise by section. Cue words are matched as regex word families (no tokenizer); overlap rules ignore NLTK's 179 English stop words. Dropped after measurement: Scim's paragraph discount, a stigma-phrase penalty (weight ≈ 0), a topic-sentence bonus (below base rate), penalties for Results "preparatory" sentences and paragraph openers, and a Methods-section penalty (no held-out gain).
+
+**Results sections.** Results paragraphs usually restate the procedure ("We next examined…"), then report the finding, then comment on it (genre analyses: Brett 1994; Williams 1999; Kanoksilapatham 2005). On our labels, Results paragraph openers were important only 13.5% of the time, while sentences with reporting words were 42%. The reporting/commenting rules plus the lighter paragraph penalty cut the share of Results picks that open a paragraph from 40% to 31% and raised precision within results-type sections from 38.7% to 43.2% (held out by field).
 
 ## 5. How the weights were measured
 
@@ -82,9 +92,11 @@ Facet follows Scim's label priority (objective → contribution → result → n
 | First sentence of each paragraph | ~14% | ~13% |
 | Scim's rules alone | 28.6% | 21.5% |
 | Scim + our rules, hand-set weights | 29.9% | 25.8% |
-| **Learned weights (adopted)** | **30.9%** | **27.1%** |
+| Learned weights | 30.9% | 27.1% |
+| + Results reporting/commenting rules | 31.8% | 27.6% |
+| **+ position, summary, limitation, key-term and Related Work rules (adopted)** | **34.8%** | **30.6%** |
 
-Gains are about one standard error (±0.8 pt) but consistent across leave-one-field-out and 5-fold splits. Annotators agree at F1 ≈ 0.7 while rules reach ~31% precision: cue words capture only part of importance. Scripts and data: `experiments/` (git-ignored).
+Most of the last gain comes from key terms (without them: 32.3% / 28.0%). Earlier gains are about one standard error (±0.8 pt) but consistent across leave-one-field-out and 5-fold splits. Annotators agree at F1 ≈ 0.7 while rules reach ~31% precision: cue words capture only part of importance. Scripts and data: `experiments/` (git-ignored).
 
 ## 6. Running and testing
 
@@ -108,5 +120,9 @@ Gains are about one standard error (±0.8 pt) but consistent across leave-one-fi
 - Swales 1990. *Genre Analysis.* Cambridge University Press.
 - Edmundson 1969. *New Methods in Automatic Extracting.* JACM 16(2). https://doi.org/10.1145/321510.321519
 - Collins, Augenstein & Riedel 2017. *A Supervised Approach to Extractive Summarisation of Scientific Papers.* CoNLL. https://aclanthology.org/K17-1021/
+- Luhn 1958. *The Automatic Creation of Literature Abstracts.* IBM Journal 2(2). https://doi.org/10.1147/rd.22.0159
 - Kupiec, Pedersen & Chen 1995. *A Trainable Document Summarizer.* SIGIR. https://doi.org/10.1145/215206.215333
+- Brett 1994. *A genre analysis of the results section of sociology articles.* English for Specific Purposes 13(1).
+- Williams 1999. *Results sections of medical research articles.* English for Specific Purposes 18(4).
+- Kanoksilapatham 2005. *Rhetorical structure of biochemistry research articles.* English for Specific Purposes 24(3).
 - Head et al. 2021. *ScholarPhi.* CHI (glossary prior work).

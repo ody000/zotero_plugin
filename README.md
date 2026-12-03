@@ -31,8 +31,15 @@ Keep the repo folder in place: the plugin runs the server from `server/`.
 
 ## How sentences are chosen
 
-Each rule (e.g. a "we propose…" novelty cue, overlap with the abstract, a reported statistic) adds a weight; the top 15% (adjustable) are highlighted, spread across sections and paragraphs. The weights were measured, not hand-set: on 81 arXiv papers from 21 fields, labelled by LLM annotators, they rank important sentences better than Scim's original rules on held-out fields (30.9% vs 28.6% precision at 15%). Details: `docs/design-report.md` §4–5.
+We propose a list of words or phrases that are commonly used in information-dense or important sentences in scientific papers, which we call cues (e.g. "we propose", "significant", "reduce", "demonstrate", etc.), following Edmundson (1969) and Teufel & Moens (2002). We also penalize certain cues that are non-indicative of important content, such as citation-heavy sentences that are often associated with background information. Sentences containing these cues are considered as scored candidates and the top 15% (adjustable) are highlighted, spread across sections and paragraphs. 
+We provide weights for each cue based on their effectiveness in identifying key sentences, learned from labelled examples as in Kupiec et al. (1995). The cues' weights are determined by analyzing their performance on a small dataset of our own creation: 81 arXiv papers from 21 fields, highlighted/labelled by LLM annotators. Using these weights to rank important sentences is better than Scim's original rules, evaluated via cross-validation on held-out papers (34.8% vs 28.6% precision at 15%, precision calculated by "True Positives / (True Positives + False Positives)").
 
-## Reference
+## References
+
+H. P. Edmundson. 1969. New Methods in Automatic Extracting. *Journal of the ACM* 16(2), 264–285. https://doi.org/10.1145/321510.321519
 
 Raymond Fok, Hita Kambhamettu, Luca Soldaini, Jonathan Bragg, Kyle Lo, Marti Hearst, Andrew Head, and Daniel S. Weld. 2023. Scim: Intelligent Skimming Support for Scientific Papers. In *Proceedings of IUI '23*, 476–490. https://doi.org/10.1145/3581641.3584034
+
+Julian Kupiec, Jan Pedersen, and Francine Chen. 1995. A Trainable Document Summarizer. In *Proceedings of SIGIR '95*, 68–73. https://doi.org/10.1145/215206.215333
+
+Simone Teufel and Marc Moens. 2002. Summarizing Scientific Articles: Experiments with Relevance and Rhetorical Status. *Computational Linguistics* 28(4), 409–445. https://doi.org/10.1162/089120102762671936

@@ -70,8 +70,9 @@ def test_novelty_sentence_outranks_plain_sentence():
 def test_weights_add_up():
     s = sent(0, "We propose a novel approach to estimate the parameters of the model.")
     (sel,) = score_sentences([s])
-    expected = sum(sc.WEIGHTS[r] for r in ("author voice", "novelty cue", "in introduction"))
-    assert sel.score == pytest.approx(expected, abs=1e-3)
+    fired = sel.why.split(" + ")
+    assert {"author voice", "novelty cue", "in introduction"} <= set(fired)
+    assert sel.score == pytest.approx(sum(sc.WEIGHTS[r] for r in fired), abs=1e-3)
 
 
 def test_word_families():
@@ -243,3 +244,45 @@ def test_route_logs_and_returns(no_request_log, tmp_path):
     response = app.highlight(app.HighlightRequest(pdf_path=str(ALFRED), title="Alfred"))
     assert response.scorer and response.stats.n_sentences > 0
     assert (tmp_path / "requests.jsonl").read_text().count("\n") == 1
+
+
+# ---------------------------------------------------------------- Results-section moves
+
+def test_finding_without_we_outranks_paragraph_opener():
+    opener = sent(0, "We next examined the firing rates of the recorded units in detail.", section="Results", para=0)
+    finding = sent(1, "Firing rates were significantly higher in the ipsilateral condition (p < 0.01).", section="Results", para=0)
+    ranked = score_sentences([opener, finding])
+    assert ranked[0].sentence_id == 1 and "reporting words" in ranked[0].why
+
+
+def test_results_paragraph_allows_a_second_pick():
+    # One results paragraph with two strong findings, one weak other paragraph: both findings can be picked.
+    S = [sent(0, "Accuracy was significantly higher than the baseline (p < 0.01).", section="Results", para=0),
+         sent(1, "Errors were lower for long sentences, which suggests better context use.", section="Results", para=0)]
+    S += [sent(2 + i, "Plain text without any cue words at all here.", section="Results", para=1 + i) for i in range(8)]
+    chosen = {c.sentence_id for c in select(score_sentences(S), S, 0.2)}
+    assert {0, 1} <= chosen
+
+
+# ---------------------------------------------------------------- position and paper-level patterns
+
+def test_discussion_opening_and_related_work():
+    S = [sent(0, "Prior systems used handcrafted features for this decoding task.", section="2 Related Work", para=0),
+         sent(1, "The decoder tracked arm position with high accuracy in both animals.", section="5 Discussion", para=1),
+         sent(2, "Electrode impedance was checked before every recording session.", section="5 Discussion", para=2)]
+    fired = {r.sentence_id: r.why for r in score_sentences(S)}
+    assert "discussion opening" in fired[1] and "discussion opening" not in fired.get(2, "")
+    assert 0 not in fired  # related work alone scores below zero
+
+
+def test_key_terms_are_the_papers_own_frequent_words():
+    common = "ipsilateral decoder ensemble kinematics cortex"
+    S = [sent(i, f"The {common} measurement number {i} was stored.", section="Results", para=i) for i in range(6)]
+    S.append(sent(6, "Some unrelated words about weather and cooking appear here.", section="Results", para=9))
+    fired = {r.sentence_id: r.why for r in score_sentences(S)}
+    assert "key terms" in fired[0] and "key terms" not in fired.get(6, "")
+
+
+def test_summary_phrase():
+    (sel,) = score_sentences([sent(0, "Taken together, these results show a bilateral representation.", section="Results")])
+    assert "summary phrase" in sel.why

@@ -19,7 +19,7 @@ import pymupdf
 import pysbd
 
 from pdf_parsing.pdf import extract_structured
-from scoring import Selection, score_sentences
+from scoring import _RESULT_SECTIONS, Selection, _in_section, score_sentences
 
 SCORER_NAME = "scim-rules"  # reported to the plugin; changes when the MiniLM is added
 
@@ -36,6 +36,9 @@ _SECTION_SLACK = 1.2
 # ... and each earlier pick in a paragraph costs a candidate this much (about one cue word),
 # so uncovered paragraphs win close calls (Scim paper 5.3: prefer paragraphs without highlights).
 _SAME_PARAGRAPH_PENALTY = 1.0
+# In results-type sections a paragraph often holds several findings, so a second pick costs less
+# (held-out test: +1.3 pt precision with the reporting/commenting rules; experiments/results_cv.py).
+_RESULTS_PARAGRAPH_PENALTY = 0.5
 
 
 @dataclass
@@ -139,7 +142,7 @@ def select(ranked: list[Selection], sentences: list[Sentence], density: float) -
     while remaining and len(chosen) < budget:
         # Greedy: the penalty changes as picks are made, so re-evaluate each round.
         # max() keeps the earlier (higher-ranked) candidate on ties.
-        best = max(remaining, key=lambda sel: sel.score - _SAME_PARAGRAPH_PENALTY * per_paragraph[by_id[sel.sentence_id].paragraph_id])
+        best = max(remaining, key=lambda sel: sel.score - _paragraph_penalty(by_id[sel.sentence_id]) * per_paragraph[by_id[sel.sentence_id].paragraph_id])
         remaining.remove(best)
         sentence = by_id[best.sentence_id]
         if per_section[sentence.section] < cap[sentence.section]:
@@ -147,6 +150,10 @@ def select(ranked: list[Selection], sentences: list[Sentence], density: float) -
             per_section[sentence.section] += 1
             per_paragraph[sentence.paragraph_id] += 1
     return chosen
+
+
+def _paragraph_penalty(sentence: Sentence) -> float:
+    return _RESULTS_PARAGRAPH_PENALTY if _in_section(sentence, _RESULT_SECTIONS) else _SAME_PARAGRAPH_PENALTY
 
 
 def _highlights(chosen: list[Selection], sentences: list[Sentence], doc: pymupdf.Document) -> list[dict]:

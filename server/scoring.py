@@ -8,6 +8,10 @@ Each rule that fires on a sentence adds its weight; sentences with a positive to
   - WEIGHTS were measured, not hand-set: ln(lift) of each rule on 81 arXiv papers from 21 fields
     (21,812 sentences labelled important/not by LLM annotators, 15-20% per paper), shrunk toward 0
     for rare rules. Held-out tests (leave-one-field-out) beat Scim's flat +1/+2 points.
+  - Results-section "reporting" and "commenting" moves (genre analysis of Results sections) lift
+    findings that have no "we" above the paragraph's opening sentence.
+  - Position and paper-level signals: the Discussion's opening and the Introduction's closing
+    paragraph, summary phrases, limitations, and the paper's own key terms (Luhn 1958).
 The facet (color) still follows Scim's label priority; see _facet().
 """
 
@@ -21,24 +25,36 @@ from typing import TYPE_CHECKING, Iterable
 if TYPE_CHECKING:  # type hints only: pipeline.py will import this module, so no runtime import back
     from pipeline import Sentence
 
-# Learned weight of each rule (experiments/pooled_cv.py; ln of shrunk lift over the 16.7% base rate).
+# Learned weight of each rule (experiments/results_cv.py; ln of shrunk lift over the base rate).
 WEIGHTS = {
     "novelty cue": 1.13,  # Scim cues: count only in the authors' voice ("we", "this paper")
     "objective cue": 1.10,
-    "contribution cue": 1.06,
-    "result cue": 0.85,
-    "contrast cue": 0.94,  # ours: argumentative-zoning cues, outside Methods
+    "contribution cue": 1.04,
+    "result cue": 0.86,
+    "contrast cue": 0.93,  # ours: argumentative-zoning cues, outside Methods
     "gap cue": 0.52,
-    "abstract overlap": 0.78,  # ours: >= 50% of the sentence's content words appear in the abstract
-    "title overlap": 0.77,  # ours: >= 30% of the title's content words appear in the sentence
+    "abstract overlap": 0.79,  # ours: >= 50% of the sentence's content words appear in the abstract
+    "title overlap": 0.78,  # ours: >= 30% of the title's content words appear in the sentence
     "reported finding": 0.72,  # ours: statistics or result wording without "we", in a results-type section
-    "author voice": 0.45,  # Scim's gate, now just one more signal
-    "in introduction": 0.26,  # Scim gave +2 here; measured, being in the introduction barely matters
-    "in results section": 0.21,
-    "citation-heavy": -0.69,  # ours: mostly describes other people's work
+    # Results-section moves (Brett 1994; Williams 1999; Kanoksilapatham 2005), results-type sections only:
+    "reporting words": 0.95,  # the result itself: higher/lower, significant, correlated, ±, p <
+    "commenting move": 0.78,  # interpreting it: "suggests", "indicates", "consistent with"
+    "author voice": 0.48,  # Scim's gate, now just one more signal
+    "in introduction": 0.33,  # Scim gave +2 here; measured, being in the introduction barely matters
+    "in results section": 0.31,
+    "citation-heavy": -0.70,  # ours: mostly describes other people's work
+    # Where a paper states its main points (experiments/patterns_cv.py: +3 pt held-out precision):
+    "summary phrase": 1.32,  # "In summary", "Overall", "Taken together"; "Here, we" in the Introduction
+    "discussion opening": 1.15,  # first paragraph of a Discussion/Conclusion section: restates the findings
+    "limitation": 0.82,  # limitations, caveats, future work
+    "introduction closing": 0.80,  # last paragraph of the Introduction: announces the present work (Swales' Move 3)
+    "key terms": 0.68,  # >= 3 of the paper's 10 most frequent content words (Luhn 1958); most of the gain
+    "related work": -0.76,  # sentences in Related-work / Background sections: other people's work
 }
+# Tested, not adopted: a Methods-section penalty (no held-out gain, and fewer Method highlights).
 # Dropped after measurement: Scim's paragraph discount (pipeline.select() spreads picks instead),
-# a stigma-phrase penalty (weight ~0) and a paragraph-first "topic sentence" bonus (below base rate).
+# a stigma-phrase penalty (weight ~0), a paragraph-first "topic sentence" bonus (below base rate), and
+# "preparatory move" / "paragraph-first in Results" penalties (no held-out gain over the two rules above).
 
 _MIN_TITLE_SHARE = 0.3  # title overlap counts only from this share up (one shared word is noise)
 _MIN_ABSTRACT_SHARE = 0.5  # about the top 15% of sentences on a test paper; below that it's shared jargon
@@ -105,6 +121,18 @@ _FUNCTION_WORDS = frozenset("""
     shouldn't wasn wasn't weren weren't won won't wouldn wouldn't
 """.split())
 
+# Results-section moves. A Results paragraph typically restates its procedure, then reports the
+# finding, then comments on it; the finding is rarely the paragraph's first sentence, and often has no "we".
+_REPORTING_RE = re.compile(
+    r"\b(?:higher|lower|greater|smaller|larger|increased?|decreased?|reduced|improved?|outperform\w*"
+    r"|correlat\w*|significant\w*|differ(?:ed|ence)s?|exceed\w*)\b|±|\bp\s*[<=]"
+)
+_SUMMARY_RE = re.compile(r"^(?:in summary|in conclusion|overall|taken together|to summarize|in sum)\b")
+_HERE_WE_RE = re.compile(r"\bhere,? we\b")
+_LIMITATION_RE = re.compile(r"\blimitation|\bfuture work|\bcaveat|\bshortcoming")
+_RELATED_SECTIONS = ("related work", "background", "prior work", "previous work")
+_COMMENTING_RE = re.compile(r"\b(?:suggest(?:s|ing|ed)?|indicat(?:es|ing|ed)|impl(?:y|ies|ying)|consistent with)\b")
+
 _NO_INFLECTION = {"new", "novel", "first", "sota", "state-of-the-art"}  # "news" must not match "new"
 _IRREGULAR = {"find": ("found",), "show": ("shown",)}
 
@@ -152,6 +180,29 @@ class _References:
     abstract: set[str]  # content words of the paper's abstract
 
 
+@dataclass
+class _Context:
+    """Where a sentence sits in its paper (filled by _paper_context before scoring)."""
+    first_paragraph_of_section: bool = False
+    last_paragraph_of_section: bool = False
+    key_terms: frozenset = frozenset()  # the paper's 10 most frequent content words
+
+
+def _paper_context(sentences: list[Sentence]) -> dict[int, _Context]:
+    """Per sentence id: its paragraph's position in the section, plus the paper's key terms."""
+    freq: dict[str, int] = {}
+    paragraphs: dict[str | None, list[int]] = {}
+    for s in sentences:
+        for w in _content_words(s.text):
+            freq[w] = freq.get(w, 0) + 1
+        order = paragraphs.setdefault(s.section, [])
+        if s.paragraph_id not in order:
+            order.append(s.paragraph_id)
+    key_terms = frozenset(sorted(freq, key=lambda w: -freq[w])[:10])
+    return {s.id: _Context(s.paragraph_id == paragraphs[s.section][0], s.paragraph_id == paragraphs[s.section][-1], key_terms)
+            for s in sentences}
+
+
 def score_sentences(sentences: Iterable[Sentence], title: str = "", abstract: str = "") -> list[Selection]:
     """Rank every sentence whose rules add up to a positive score, best first.
 
@@ -159,12 +210,14 @@ def score_sentences(sentences: Iterable[Sentence], title: str = "", abstract: st
     pipeline.select() then takes the top density share of this ranking.
     """
     refs = _References(_content_words(title), _content_words(abstract))
+    sentences = list(sentences)
+    context = _paper_context(sentences)
     ranked = []
     for s in sentences:
         text = s.text.lower()
         if not _usable(s, text):
             continue
-        fired = _rules(s, text, refs)
+        fired = _rules(s, text, refs, context[s.id])
         score = sum(WEIGHTS[r] for r in fired)
         if score > 0:
             label, facet = _facet(s, text, fired)
@@ -178,13 +231,16 @@ def _usable(sentence: Sentence, text: str) -> bool:
             and "github.com" not in text and not _in_section(sentence, ("acknowledg",)))
 
 
-def _rules(sentence: Sentence, text: str, refs: _References) -> list[str]:
+def _rules(sentence: Sentence, text: str, refs: _References, ctx: _Context | None = None) -> list[str]:
     """Names of the WEIGHTS rules that fire on this sentence."""
     author = bool(_AUTHOR_RE.search(text))
     front = _in_section(sentence, _FRONT_SECTIONS)
     in_methods = _in_section(sentence, _METHOD_SECTIONS)
     words = _content_words(text)
     zone = _zone(sentence, text)
+    results = _in_section(sentence, _RESULT_SECTIONS)
+    ctx = ctx or _Context()
+    intro = _in_section(sentence, ("introduction",))
     checks = {
         "author voice": author,
         # Scim's cues count only in the authors' voice, and objective/novelty only in front sections.
@@ -203,6 +259,14 @@ def _rules(sentence: Sentence, text: str, refs: _References) -> list[str]:
         "abstract overlap": bool(refs.abstract) and len(words) >= _MIN_CONTENT_WORDS
                             and len(words & refs.abstract) / len(words) >= _MIN_ABSTRACT_SHARE,
         "citation-heavy": _citation_heavy(text),
+        "reporting words": results and bool(_REPORTING_RE.search(text)),
+        "commenting move": results and bool(_COMMENTING_RE.search(text)),
+        "discussion opening": _in_section(sentence, ("discussion", "conclusion")) and ctx.first_paragraph_of_section,
+        "introduction closing": intro and ctx.last_paragraph_of_section,
+        "summary phrase": bool(_SUMMARY_RE.search(text)) or (intro and bool(_HERE_WE_RE.search(text))),
+        "limitation": bool(_LIMITATION_RE.search(text)),
+        "key terms": len(words & ctx.key_terms) >= 3,
+        "related work": _in_section(sentence, _RELATED_SECTIONS),
     }
     return [name for name, hit in checks.items() if hit]
 

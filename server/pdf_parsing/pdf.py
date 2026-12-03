@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pymupdf
 
-MAX_PAGES = 50
+MAX_PAGES = 100
 
 # Prefixes that keep their hyphen across a line wrap (e.g. "well-known").
 _COMPOUND_PREFIXES = {
@@ -36,12 +36,14 @@ _KNOWN_HEADINGS = _SKIP_HEADINGS | _STOP_HEADINGS | {
     "results and discussion",
 }
 
-_NUMBERED_HEADING = re.compile(r"^\d{1,2}(?:\.\d{1,2}){0,3}\.?\s+\S")
-_HEADING_PREFIX = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}|[A-Z])\.?\s+")
+_NUMBERED_HEADING = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}\.?|[IVX]{1,5}\.)\s+\S")
+_HEADING_PREFIX = re.compile(r"^(?:\d{1,2}(?:\.\d{1,2}){0,3}|[IVX]{1,5}\.|[A-Z])\.?\s+")
 _CAPTION = re.compile(
     r"^(?:fig(?:ure)?|table|algorithm)\.?\s*\d+[a-z]?(?:\s*[:.\-\u2013\u2014]|$)",
     re.IGNORECASE,
 )
+# A heading-less reference list (physics/APS style): lines starting "[2]", "[3]", ...
+_REF_ENTRY = re.compile(r"^\[(\d{1,3})\]\s")
 _PAGE_NUMBER = re.compile(r"^(?:page\s*)?\d{1,4}$", re.IGNORECASE)
 _MATH_CHARS = set("=<>±×÷∑∫√≤≥≠≈∞∂∇∈∉⊂⊃∧∨∀∃+-*/^~")
 
@@ -348,7 +350,7 @@ def _is_equation(text: str) -> bool:
     return latin / len(compact) < 0.7
 
 
-def _parse_heading(line: _Line, body_size: float) -> str | None:
+def _parse_heading(line: _Line, body_size: float, styles: frozenset = frozenset()) -> str | None:
     text = line.text[:-1].rstrip() if line.text.endswith(":") else line.text
     words = text.split()
     if not text or len(text) > 100 or len(words) > 12 or text[-1] in ".?!;":
@@ -371,7 +373,17 @@ def _parse_heading(line: _Line, body_size: float) -> str | None:
         return text
     if bold and caps:
         return text
+    # Same font style as a known heading this paper uses ("INTRODUCTION"): small or non-bold
+    # headings such as "II. RELATED WORK" (IEEE) or "2. Inference of jumps". Only numbered or
+    # all-caps short lines, so ordinary body lines in the same font don't qualify.
+    if (_style(line) in styles and (numbered or caps) and len(words) <= 8
+            and not re.match(r"^(?:table|fig(?:ure)?)\b", text, re.IGNORECASE)):
+        return text
     return None
+
+
+def _style(line: _Line) -> tuple[float, bool]:
+    return (round(line.size * 2) / 2, line.bold)
 
 
 def _norm_heading(text: str) -> str:
@@ -393,9 +405,14 @@ def _extract_title(preamble: list[_Line], body_size: float) -> str | None:
 def _group_sections(
     lines: list[_Line], body_size: float
 ) -> tuple[str | None, list[tuple[str | None, list[list[_Line]]]]]:
+    lines = lines[:_reference_list_start(lines)]
+    styles = frozenset(
+        _style(ln) for ln in lines
+        if (h := _parse_heading(ln, body_size)) and _norm_heading(h) in _KNOWN_HEADINGS
+    )
     tagged: list[tuple[_Line, str | None]] = []
     for ln in lines:
-        head = _parse_heading(ln, body_size)
+        head = _parse_heading(ln, body_size, styles)
         # Merge wrapped multi-line headings into a single heading entry.
         if head and tagged and tagged[-1][1] is not None:
             prev_ln, prev_head = tagged[-1]
@@ -427,7 +444,8 @@ def _group_sections(
 
     for ln, head in tagged[start:]:
         if head is not None:
-            if not skipping and buf:
+            buf = _unskip_body(buf) if skipping else buf
+            if buf:
                 paras = _build_paragraphs(buf)
                 if paras:
                     sections.append((title, paras))
@@ -438,14 +456,36 @@ def _group_sections(
             skipping = norm in _SKIP_HEADINGS
             if not skipping:
                 title = head
-        elif not skipping:
+        else:
             buf.append(ln)
 
-    if not skipping and buf:
+    buf = _unskip_body(buf) if skipping else buf
+    if buf:
         paras = _build_paragraphs(buf)
         if paras:
             sections.append((title, paras))
     return doc_title, sections
+
+
+def _unskip_body(skipped: list[_Line]) -> list[_Line]:
+    """Lines skipped as "Abstract". If no heading followed the abstract, the skip ran on into the
+    body; keep everything after the abstract's first paragraph instead of dropping it all."""
+    paras = _build_paragraphs(skipped)
+    if len(skipped) <= 40 or len(paras) <= 1:
+        return []
+    return [ln for para in paras[1:] for ln in para]
+
+
+def _reference_list_start(lines: list[_Line]) -> int:
+    """Index where a heading-less numbered reference list begins ("[2] …", "[3] …" in the second
+    half of the paper), or len(lines) if there is none."""
+    for i in range(len(lines) // 2, len(lines)):
+        m = _REF_ENTRY.match(lines[i].text)
+        if m and int(m.group(1)) <= 2:
+            ahead = [_REF_ENTRY.match(ln.text) for ln in lines[i + 1:i + 20]]
+            if sum(1 for a in ahead if a) >= 2:
+                return i
+    return len(lines)
 
 
 def _build_paragraphs(lines: list[_Line]) -> list[list[_Line]]:

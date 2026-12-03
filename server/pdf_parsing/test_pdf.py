@@ -56,3 +56,47 @@ def test_group_sections_skips_abstract_and_stops_at_references():
     _, sections = _group_sections(lines, body_size=10.0)
     as_text = [(title, [" ".join(ln.text for ln in para) for para in paras]) for title, paras in sections]
     assert as_text == [("1. Introduction", ["First body sentence is kept here."])]
+
+# ---- robustness fixes (headings in another style, abstract guard, heading-less references)
+
+def titles(lines, body_size=10.0):
+    return [title for title, _ in _group_sections(lines, body_size)[1]]
+
+
+def body_line(i, text="Body text continues here with a full sentence.", **kw):
+    # Each line its own block, ending a sentence, spaced like a paragraph of its own.
+    return make_line(text, block=i, y0=100 + 14 * i, y1=112 + 14 * i, page=i // 40, **kw)
+
+
+def test_small_roman_numeral_headings_match_known_heading_style():
+    # IEEE style: headings are 8 pt, not bold, smaller than the 10 pt body.
+    lines = [make_line("I. INTRODUCTION", size=8.0), body_line(1),
+             make_line("II. RELATED WORK", size=8.0, block=2), body_line(3),
+             make_line("TABLE I", size=8.0, block=4), body_line(5)]
+    assert titles(lines) == ["I. INTRODUCTION", "II. RELATED WORK"]  # "TABLE I" is not a heading
+
+
+def test_plain_numbered_heading_in_body_style():
+    lines = [make_line("1. Introduction"), body_line(1), make_line("2. Inference of jumps", block=2), body_line(3)]
+    assert titles(lines) == ["1. Introduction", "2. Inference of jumps"]
+
+
+def test_abstract_without_following_heading_keeps_the_body():
+    lines = [make_line("Abstract", size=12.0, bold=True)] + [body_line(i) for i in range(1, 61)] + \
+            [make_line("References", size=12.0, bold=True, block=99)]
+    sections = _group_sections(lines, body_size=10.0)[1]
+    kept = sum(len(para) for _, paras in sections for para in paras)
+    assert 50 <= kept < 60  # the first paragraph (the abstract) is dropped, the body is kept
+
+
+def test_short_abstract_still_skipped():
+    lines = [make_line("Abstract", size=12.0, bold=True), body_line(1, "The abstract text."),
+             make_line("1. Introduction", size=12.0, bold=True, block=2), body_line(3, "Body sentence here.")]
+    assert titles(lines) == ["1. Introduction"]
+
+
+def test_reference_list_without_heading_is_cut():
+    body = [make_line("1. Introduction", size=12.0, bold=True)] + [body_line(i) for i in range(1, 30)]
+    refs = [body_line(30 + i, f"[{i + 1}] A. Author, Phys. Rev. Lett. {100 + i}, 1 (2019).") for i in range(6)]
+    texts = [ln.text for _, paras in _group_sections(body + refs, body_size=10.0)[1] for para in paras for ln in para]
+    assert not any(t.startswith("[") for t in texts) and len(texts) == 29

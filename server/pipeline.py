@@ -57,6 +57,8 @@ def run(pdf_path: str, density: float, title: str = "", abstract: str = "") -> d
     """
     doc = extract_structured(pdf_path)
     sentences = split_sentences(doc)
+    if not sentences:  # e.g. a scanned PDF (images only): fail clearly instead of "0 highlights"
+        raise ValueError("No text found in this PDF (is it a scanned image?)")
     ranked = score_sentences(sentences, title=title or doc.get("title") or "", abstract=abstract)
     chosen = select(ranked, sentences, density)
     with pymupdf.open(pdf_path) as doc:

@@ -158,8 +158,8 @@
   <!-- Scoring rules (local) -->
   <rect x="1250" y="455" width="210" height="96" class="ext"/>
   <text x="1266" y="481" class="t" fill="#444">Ranking rules</text>
-  <text x="1266" y="501" class="n">tier 1: Scim's rules (needs "we")</text>
-  <text x="1266" y="521" class="n">tier 2: findings, topic sentences</text>
+  <text x="1266" y="501" class="n">Scim's cues + our rules,</text>
+  <text x="1266" y="521" class="n">weights learned on 81 papers</text>
   <text x="1266" y="541" class="n">all local, no external API</text>
   <path d="M1248,490 L812,490" class="ag"/>
 

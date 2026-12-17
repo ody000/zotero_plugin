@@ -34,6 +34,8 @@ zotero_plugin/
 
 Needs Zotero 8–11 (macOS/Linux), [Node.js](https://nodejs.org/) and [uv](https://docs.astral.sh/uv/).
 
+TL;DR: I have already included the built plugin in `plugin/.scaffold/build/paper-highlighter.xpi`, so you can skip build step in step 1 if you want.
+
 1. Clone the repo (or unzip the artifact) and build the plugin: `cd zotero_plugin/plugin && npm install && npm run build`.
 2. In Zotero: *Tools → Plugins* → gear icon → *Install Plugin From File…* → `plugin/.scaffold/build/paper-highlighter.xpi`. Restart Zotero; it starts the Python server itself.
 3. Right-click a paper with a PDF and choose **Highlight this paper**. Opening a PDF never highlights it on its own.

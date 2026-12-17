@@ -2,15 +2,28 @@
 
 Brown CSCI 1377 final project by Ziqi Shen and Jean Yoo. 
 
-A Zotero plugin that pre-highlights a paper's key sentences the first time its PDF is opened, colored by facet (Contribution / Method / Result), to support skimming and quick reading. The selection rules follow Scim (Fok et al., 2023).
+A Zotero plugin that highlights a paper's key sentences on request (right-click → *Highlight this paper*), colored by facet (Contribution / Method / Result), to support skimming and quick reading. The selection rules follow Scim (Fok et al., 2023).
 
 A PDF is parsed into sections, paragraphs, and sentences which are ranked by selection rules. The top-ranked sentences are sent to the Zotero plugin, which draws highlights on the PDF and saves them as Zotero annotations.
+
+## Artifact structure
+
+```
+zotero_plugin/
+├── README.md        this file
+├── plugin/          Zotero plugin (TypeScript); built plugin: plugin/.scaffold/build/paper-highlighter.xpi
+├── server/          local Python server: PDF parsing, sentence ranking, highlight boxes; tests
+├── docs/            design report and architecture diagrams
+└── experiments/     cue-weight study: scripts, LLM labels, parsed sentences, results (*.md); PDFs removed
+    ├── cue-weights/     round 1 (42 papers)
+    └── cue-weights-r2/  round 2 (39 papers)
+```
 
 ## Major files
 
 | File | Role |
 |---|---|
-| `plugin/src/modules/highlighter.ts` | Zotero side: on PDF open, asks the server for highlights and saves them as Zotero annotations; menu items and settings. |
+| `plugin/src/modules/highlighter.ts` | Zotero side: on *Highlight this paper*, asks the server for highlights and saves them as Zotero annotations; menu items and settings. |
 | `server/app.py` | Local FastAPI server (`/health`, `/highlight`) the plugin talks to. |
 | `server/pdf_parsing/pdf.py` | PDF → sections, paragraphs, lines and word boxes (PyMuPDF). |
 | `server/pipeline.py` | Splits sentences, takes the top density share of the ranking, turns sentences into page rectangles. |
@@ -21,13 +34,15 @@ A PDF is parsed into sections, paragraphs, and sentences which are ranked by sel
 
 Needs Zotero 8–11 (macOS/Linux), [Node.js](https://nodejs.org/) and [uv](https://docs.astral.sh/uv/).
 
-1. Clone the repo and build the plugin: `cd zotero_plugin/plugin && npm install && npm run build`.
+1. Clone the repo (or unzip the artifact) and build the plugin: `cd zotero_plugin/plugin && npm install && npm run build`.
 2. In Zotero: *Tools → Plugins* → gear icon → *Install Plugin From File…* → `plugin/.scaffold/build/paper-highlighter.xpi`. Restart Zotero; it starts the Python server itself.
-3. Right-click a paper with a PDF and choose **Highlight this paper**. (PDFs are also highlighted automatically when first opened; turn this off in *Settings → Paper Highlighter*.)
+3. Right-click a paper with a PDF and choose **Highlight this paper**. Opening a PDF never highlights it on its own.
 
 Highlight density (share of sentences highlighted, 5–20%, default 15%) is set in *Zotero Settings → Paper Highlighter*; re-run *Highlight this paper* to apply a new value.
 
 Keep the repo folder in place: the plugin runs the server from `server/`.
+
+Tests: `cd server && uv run pytest`.
 
 ## How sentences are chosen
 

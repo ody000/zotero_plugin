@@ -8,7 +8,6 @@ declare namespace _ZoteroTypes {
   interface Prefs {
     PluginPrefsMap: {
       "density": number;
-      "autoRun": boolean;
       "serverUrl": string;
       "autoStartServer": boolean;
       "serverDir": string;

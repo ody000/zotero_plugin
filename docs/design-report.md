@@ -4,7 +4,7 @@
 
 ## 1. Scope
 
-A Zotero plugin that **highlights a paper's important sentences the first time its PDF is opened**, colored by facet — Contribution (purple), Method (blue), Result (green) — in the style of Scim (Fok et al., IUI 2023). Everything runs **locally**: no external API, no GPU. A thin TypeScript plugin handles Zotero; a local Python server parses the PDF, ranks sentences, and returns highlight rectangles, which the plugin saves as **native Zotero annotations** (tagged `auto-highlight`, so they sync, filter by color, and can be removed in one click).
+A Zotero plugin that **highlights a paper's important sentences on request** (right-click → *Highlight this paper*; opening a PDF does nothing), colored by facet — Contribution (purple), Method (blue), Result (green) — in the style of Scim (Fok et al., IUI 2023). Everything runs **locally**: no external API, no GPU. A thin TypeScript plugin handles Zotero; a local Python server parses the PDF, ranks sentences, and returns highlight rectangles, which the plugin saves as **native Zotero annotations** (tagged `auto-highlight`, so they sync, filter by color, and can be removed in one click).
 
 Stretch goals: a glossary pane (Goal 2), then Cornell-style notes (Goal 3; fallback: Zotero's own notes pane).
 
@@ -14,7 +14,7 @@ Stretch goals: a glossary pane (Goal 2), then Cornell-style notes (Goal 3; fallb
 
 ```
 Zotero (plugin)                                  Python server (127.0.0.1:8765, started by the plugin)
-PDF opened / "Highlight this paper"
+right-click "Highlight this paper"
   └─ POST /highlight {pdf_path, density,  ───→   pdf.py       PDF → sections → paragraphs → lines → word boxes
                       title, abstract}           pipeline.py  paragraphs → sentences (pysbd), each linked to its words
                                                  scoring.py   weighted rules → ranking of all sentences
@@ -28,7 +28,7 @@ save each as a Zotero highlight annotation (color = facet, comment = facet · ru
 |---|---|---|
 | `plugin/src/modules/highlighter.ts` | 351 | Reader-open hook, server calls, create/remove annotations, menus, notices |
 | `plugin/src/modules/server.ts` | 148 | Starts/stops the Python server from Zotero (macOS, Linux) |
-| `plugin/src/hooks.ts`, `addon/prefs.js`, `preferences.xhtml` | ~140 | Lifecycle wiring; settings: density (5–20%, default 15%), auto-run, server URL/folder, auto-start |
+| `plugin/src/hooks.ts`, `addon/prefs.js`, `preferences.xhtml` | ~140 | Lifecycle wiring; settings: density (5–20%, default 15%), server URL/folder, auto-start |
 | `server/app.py` | 106 | FastAPI: `GET /health`, `POST /highlight`; JSON contract (Pydantic) |
 | `server/pdf_parsing/pdf.py` (Jean) | 520 | Reading order, header/footer/caption/equation removal, sections, paragraphs; Markdown or `--json` with word boxes |
 | `server/pipeline.py` | 203 | Sentence split + word mapping, `select()`, rectangles and sort index |

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1060 220" width="1060" height="220" font-family="Helvetica, Arial, sans-serif" font-size="14">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#000"/>
+    </marker>
+  </defs>
+  <rect width="1060" height="220" fill="#fff"/>
+
+  <!-- files -->
+  <g fill="none" stroke="#000" stroke-width="1.5">
+    <rect x="20"  y="50" width="140" height="64" rx="6"/>
+    <rect x="240" y="50" width="140" height="64" rx="6"/>
+    <rect x="460" y="50" width="140" height="64" rx="6"/>
+    <rect x="680" y="50" width="140" height="64" rx="6"/>
+    <rect x="900" y="50" width="140" height="64" rx="6"/>
+  </g>
+  <g text-anchor="middle" font-size="14" font-family="Menlo, Courier, monospace">
+    <text x="90"  y="87">highlighter.ts</text>
+    <text x="310" y="87">app.py</text>
+    <text x="530" y="87">pdf.py</text>
+    <text x="750" y="87">pipeline.py</text>
+    <text x="970" y="87">scoring.py</text>
+  </g>
+
+  <!-- forward -->
+  <g stroke="#000" stroke-width="1.5" marker-end="url(#a)">
+    <line x1="160" y1="70" x2="238" y2="70"/>
+    <line x1="380" y1="82" x2="458" y2="82"/>
+    <line x1="600" y1="82" x2="678" y2="82"/>
+    <line x1="820" y1="70" x2="898" y2="70"/>
+  </g>
+  <g text-anchor="middle" fill="#000">
+    <text x="200" y="60">PDF path</text>
+    <text x="420" y="72">PDF</text>
+    <text x="640" y="72">paragraphs</text>
+    <text x="860" y="60">sentences</text>
+  </g>
+
+  <!-- back -->
+  <g stroke="#000" stroke-width="1.5" fill="none" marker-end="url(#a)">
+    <line x1="898" y1="96" x2="822" y2="96"/>
+    <line x1="238" y1="96" x2="162" y2="96"/>
+    <polyline points="750,114 750,170 310,170 310,116"/>
+  </g>
+  <g text-anchor="middle" fill="#000">
+    <text x="860" y="132">scores</text>
+    <text x="200" y="132">highlights</text>
+    <text x="530" y="192">top sentences → page rectangles</text>
+  </g>
+</svg>

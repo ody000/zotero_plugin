@@ -42,7 +42,7 @@ const Z = (): any => Zotero;
 export async function ensureServer(options: ServerOptions): Promise<boolean> {
   if (await isHealthy(options.url)) return true;
   if (!options.autoStart) return false;
-  // One start at a time: a PDF opened while the server is booting waits for the same attempt.
+  // One start at a time: a request made while the server is booting waits for the same attempt.
   starting ??= start(options).finally(() => (starting = null));
   return starting;
 }

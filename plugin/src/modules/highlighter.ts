@@ -2,11 +2,11 @@
  * highlighter.ts — the whole Zotero side of the paper highlighter.
  *
  * What it does
- *   1. When a PDF opens in the reader (and auto-run is on), sends the PDF's file path
- *      to the local Python server, gets back which sentences to highlight, and saves
- *      them as normal Zotero highlight annotations tagged "auto-highlight".
+ *   1. On "Highlight this paper" (right-click), sends the PDF's file path to the local
+ *      Python server, gets back which sentences to highlight, and saves them as normal
+ *      Zotero highlight annotations tagged "auto-highlight". Opening a PDF does nothing.
  *   2. Adds two right-click items to the item list:
- *        "Highlight this paper"   — re-run; replaces the old auto-highlights
+ *        "Highlight this paper"   — run; replaces the old auto-highlights
  *        "Remove auto-highlights" — delete them (Zotero only, no server needed)
  *   3. On startup makes sure the Python server is running, starting it itself if needed
  *      (see server.ts), and stops it again when Zotero quits.
@@ -21,7 +21,6 @@
  *
  * Settings (addon/prefs.js; the template adds the prefix itself):
  *   pref("density", 15);                          // percent of body sentences, 5–20
- *   pref("autoRun", true);
  *   pref("serverUrl", "http://127.0.0.1:8765");
  *   pref("autoStartServer", true);
  *   pref("serverDir", "");                        // "" = the server/ folder this plugin was built next to
@@ -80,7 +79,6 @@ const FACET_NAMES: Record<Facet, string> = {
 
 const DEFAULTS = {
   density: 15,
-  autoRun: true,
   serverUrl: "http://127.0.0.1:8765",
   autoStartServer: true,
   serverDir: "",
@@ -97,7 +95,6 @@ const MENU_IDS = {
   remove: "paper-highlighter-remove",
 };
 
-let pluginID = "";
 let prefsPrefix = "";
 const inFlight = new Set<number>(); // attachment ids being highlighted right now
 
@@ -121,15 +118,12 @@ function densityFraction(): number {
 // ---------------------------------------------------------------- lifecycle
 
 export function startup(options: { pluginID: string; prefsPrefix: string }): void {
-  pluginID = options.pluginID;
   prefsPrefix = options.prefsPrefix;
-  Z().Reader.registerEventListener("renderToolbar", onReaderToolbar, pluginID);
-  // Start the backend now, so the first PDF doesn't wait for it.
+  // Start the backend now, so the first request doesn't wait for it.
   requireBackend().catch((error) => notify("Paper highlighter", describeError(error), 10_000));
 }
 
 export function shutdown(): void {
-  Z().Reader.unregisterEventListener("renderToolbar", onReaderToolbar);
   for (const win of Z().getMainWindows()) onMainWindowUnload(win);
   stopServer();
 }
@@ -167,18 +161,6 @@ function menuItem(doc: any, id: string, label: string, onCommand: () => Promise<
 }
 
 // ---------------------------------------------------------------- triggers
-
-// Fires when a reader tab finishes building its toolbar, i.e. when a PDF opens.
-function onReaderToolbar(event: any): void {
-  const itemID: number | undefined = event?.reader?.itemID;
-  if (itemID == null || !getPref("autoRun")) return;
-
-  const attachment = Z().Items.get(itemID);
-  if (!attachment?.isPDFAttachment?.()) return;
-  if (hasAutoHighlights(attachment)) return; // "only once": the tagged annotations are the record
-
-  void runHighlight(attachment, false);
-}
 
 async function forSelectedPDFs(
   win: any,

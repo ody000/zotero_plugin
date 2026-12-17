@@ -3,7 +3,6 @@
 /* eslint-disable */
 // @ts-nocheck
 export type FluentMessageId =
-  | 'pref-autorun'
   | 'pref-autostart'
   | 'pref-density'
   | 'pref-help'

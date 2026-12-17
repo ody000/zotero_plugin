@@ -1,7 +1,5 @@
 pref-title = Paper Highlighter
 pref-density = Highlight density (share of body sentences):
-pref-autorun =
-    .label = Highlight automatically the first time a PDF is opened
 pref-server-url = Server URL:
 pref-autostart =
     .label = Start the server automatically with Zotero
